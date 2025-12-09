@@ -25,14 +25,24 @@ import (
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/autoscaler/cluster-autoscaler/cloudprovider"
+	"k8s.io/autoscaler/cluster-autoscaler/cloudprovider/builder"
 	"k8s.io/autoscaler/cluster-autoscaler/config"
+	coreoptions "k8s.io/autoscaler/cluster-autoscaler/core/options"
 	"k8s.io/autoscaler/cluster-autoscaler/utils/errors"
+	"k8s.io/client-go/informers"
 	"k8s.io/klog/v2"
 )
 
 const gridscaleProviderIDPrefix = "gridscale.io://"
 
 var _ cloudprovider.CloudProvider = (*gridscaleCloudProvider)(nil)
+
+func init() {
+	builder.RegisterCloudProvider(cloudprovider.GridscaleProviderName, func(opts *coreoptions.AutoscalerOptions, do cloudprovider.NodeGroupDiscoveryOptions, rl *cloudprovider.ResourceLimiter, _ informers.SharedInformerFactory) cloudprovider.CloudProvider {
+		return BuildGridscale(opts.AutoscalingOptions, do, rl)
+	})
+	builder.SetDefaultCloudProvider(cloudprovider.GridscaleProviderName)
+}
 
 // gridscaleCloudProvider implements CloudProvider interface.
 type gridscaleCloudProvider struct {
