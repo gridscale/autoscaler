@@ -837,7 +837,7 @@ func (a *StaticAutoscaler) scaleDown(currentTime time.Time, allNodes []*apiv1.No
 		scaleDownStart := time.Now()
 		metrics.UpdateLastTime(metrics.ScaleDown, scaleDownStart)
 		empty, needDrain := a.scaleDownPlanner.NodesToDelete(currentTime)
-		scaleDownResult, scaledDownNodes, typedErr := a.scaleDownActuator.StartDeletion(empty, needDrain)
+		scaleDownResult, scaledDownNodes, typedErr := a.scaleDownActuator.StartDeletionForGridscaleProvider(empty, needDrain, scaleDownCandidates)
 		scaleDownStatus.Result = scaleDownResult
 		scaleDownStatus.ScaledDownNodes = scaledDownNodes
 		metrics.UpdateDurationFromStart(metrics.ScaleDown, scaleDownStart)
@@ -1222,6 +1222,7 @@ func (a *StaticAutoscaler) ExitCleanUp() {
 	a.CloudProvider.Cleanup()
 
 	a.clusterStateRegistry.Stop()
+	a.cleanUpTaintsForAllNodes()
 }
 
 func (a *StaticAutoscaler) obtainNodeLists(draSnapshot *drasnapshot.Snapshot, csiSnapshot *csisnapshot.Snapshot) ([]*apiv1.Node, []*apiv1.Node, caerrors.AutoscalerError) {
