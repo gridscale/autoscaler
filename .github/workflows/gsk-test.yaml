@@ -1,0 +1,47 @@
+name: GSK - Test Go
+
+on:
+  - push
+  - pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  # Tests the code which is specific to the gridscale fork: the provider and the modified core.
+  test-gridscale:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26'
+          cache-dependency-path: cluster-autoscaler/**/go.sum
+
+      - name: Test provider
+        working-directory: ./cluster-autoscaler
+        run: go test ./cloudprovider/gridscale/...
+
+      - name: Test core
+        working-directory: ./cluster-autoscaler/core
+        run: go test ./pkg/gs/... ./pkg/core/...
+
+  # This builds the binary the same way as the release, to catch build errors before tagging one.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.26'
+          cache-dependency-path: cluster-autoscaler/**/go.sum
+
+      - name: Build binary
+        working-directory: ./cluster-autoscaler
+        run: make build-arch-amd64 BUILD_TAGS=gridscale
