@@ -62,10 +62,12 @@ import (
 	. "sigs.k8s.io/cluster-autoscaler/pkg/core/test"
 	core_utils "sigs.k8s.io/cluster-autoscaler/pkg/core/utils"
 	"sigs.k8s.io/cluster-autoscaler/pkg/estimator"
+	"sigs.k8s.io/cluster-autoscaler/pkg/gs"
 	"sigs.k8s.io/cluster-autoscaler/pkg/observers/loopstart"
 	ca_processors "sigs.k8s.io/cluster-autoscaler/pkg/processors"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/nodegroupconfig"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/nodegroups/asyncnodegroups"
+	"sigs.k8s.io/cluster-autoscaler/pkg/processors/pods"
 	"sigs.k8s.io/cluster-autoscaler/pkg/processors/scaledowncandidates"
 	processorstest "sigs.k8s.io/cluster-autoscaler/pkg/processors/test"
 	"sigs.k8s.io/cluster-autoscaler/pkg/simulator"
@@ -1644,9 +1646,10 @@ func TestStaticAutoscalerRunOnceWithExistingDeletionCandidateNodes(t *testing.T)
 		deletionCandidateStalenessTTL  time.Duration
 	}{
 		{
-			name:                           "All deletion candidate nodes with standard TTL",
-			allNodes:                       []*apiv1.Node{n1, n2, n3},
-			expectedDeletionCandidateNodes: []*apiv1.Node{n1},
+			name:     "All deletion candidate nodes with standard TTL",
+			allNodes: []*apiv1.Node{n1, n2, n3},
+			// gridscale: n1 is the node to be removed, but the provider always removes the last node of the pool.
+			expectedDeletionCandidateNodes: []*apiv1.Node{n3},
 			deletionCandidateStalenessTTL:  time.Minute * 5,
 		},
 		{
@@ -2545,7 +2548,7 @@ func TestStaticAutoscalerUpcomingScaleDownCandidates(t *testing.T) {
 			// but they should be inserted into the snapshot.
 			err = autoscaler.RunOnce(t.Context(), startTime)
 			assert.NoError(t, err)
-			assert.Equal(t, readyNodeNames, planner.lastCandidateNodes)
+			assert.Equal(t, gs.MapWithoutZeroNode(readyNodeNames), planner.lastCandidateNodes)
 			assertNodesInSnapshot(t, autoscaler.ClusterSnapshot, readyNodeNames)
 			assertNodesNotInSnapshot(t, autoscaler.ClusterSnapshot, notReadyNodeNames)
 			assertSnapshotNodeCount(t, autoscaler.ClusterSnapshot, len(allNodeNames)) // Ready nodes + fake upcoming copies for unready nodes.
@@ -2553,7 +2556,7 @@ func TestStaticAutoscalerUpcomingScaleDownCandidates(t *testing.T) {
 			// RunOnce run in the last moment when unready nodes are still classified as NotStarted - assertions the same as above.
 			err = autoscaler.RunOnce(t.Context(), startTime.Add(clusterstate.MaxNodeStartupTime).Add(-time.Second))
 			assert.NoError(t, err)
-			assert.Equal(t, readyNodeNames, planner.lastCandidateNodes)
+			assert.Equal(t, gs.MapWithoutZeroNode(readyNodeNames), planner.lastCandidateNodes)
 			assertNodesInSnapshot(t, autoscaler.ClusterSnapshot, readyNodeNames)
 			assertNodesNotInSnapshot(t, autoscaler.ClusterSnapshot, notReadyNodeNames)
 			assertSnapshotNodeCount(t, autoscaler.ClusterSnapshot, len(allNodeNames)) // Ready nodes + fake upcoming copies for unready nodes.
@@ -2562,7 +2565,7 @@ func TestStaticAutoscalerUpcomingScaleDownCandidates(t *testing.T) {
 			// Unready instead. The unready nodes should be passed as scale-down candidates at this point, and inserted into the snapshot. Fake upcoming
 			// nodes should no longer be inserted.
 			err = autoscaler.RunOnce(t.Context(), startTime.Add(clusterstate.MaxNodeStartupTime).Add(time.Second))
-			assert.Equal(t, allNodeNames, planner.lastCandidateNodes)
+			assert.Equal(t, gs.MapWithoutZeroNode(allNodeNames), planner.lastCandidateNodes)
 			assertNodesInSnapshot(t, autoscaler.ClusterSnapshot, allNodeNames)
 			assertSnapshotNodeCount(t, autoscaler.ClusterSnapshot, len(allNodeNames)) // Ready nodes + actual unready nodes.
 		})
@@ -3015,8 +3018,12 @@ func TestStaticAutoscalerRunOnceInvokesScaleDownStatusProcessor(t *testing.T) {
 						},
 					},
 				},
-				RemovedNodeGroups:     []cloudprovider.NodeGroup{},
-				NodeDeleteResults:     map[string]status.NodeDeleteResult{},
+				RemovedNodeGroups: []cloudprovider.NodeGroup{},
+				// gridscale: Nodes are deleted synchronously, so the result is already known.
+				NodeDeleteResults: map[string]status.NodeDeleteResult{"n2": {
+					Err:        nil,
+					ResultType: status.NodeDeleteOk,
+				}},
 				NodeDeleteResultsAsOf: time.Time{},
 			},
 		},
@@ -3077,6 +3084,8 @@ func TestStaticAutoscalerRunOnceInvokesScaleDownStatusProcessor(t *testing.T) {
 				clusterStateConfig: clusterstate.ClusterStateRegistryConfig{
 					OkTotalUnreadyCount: 1,
 				},
+				// gridscale: Nodes are deleted synchronously, without a buffer the deletion would block forever.
+				nodesDeleted: make(chan bool, len(test.expectedStatus.ScaledDownNodes)),
 			}
 			autoscaler, err := setupAutoscaler(setupConfig)
 			assert.NoError(t, err)
@@ -3265,14 +3274,14 @@ func TestCleaningSoftTaintsInScaleDown(t *testing.T) {
 			name:                          "Soft tainted nodes are not cleaned when scale down requested",
 			testNodes:                     nodesToHaveTaints,
 			scaleDownInCoolDown:           false,
-			expectedNodesWithSoftTaints:   nodesToHaveTaints,
+			expectedNodesWithSoftTaints:   gs.SliceWithoutZeroNode(nodesToHaveTaints),
 			expectedNodesWithNoSoftTaints: []*apiv1.Node{},
 		},
 		{
 			name:                          "Soft tainted nodes are cleaned only from min sized node group when scale down requested",
 			testNodes:                     append(nodesToHaveNoTaints, nodesToHaveTaints...),
 			scaleDownInCoolDown:           false,
-			expectedNodesWithSoftTaints:   nodesToHaveTaints,
+			expectedNodesWithSoftTaints:   gs.SliceWithoutZeroNode(nodesToHaveTaints),
 			expectedNodesWithNoSoftTaints: nodesToHaveNoTaints,
 		},
 	}
@@ -4001,6 +4010,9 @@ func TestShouldScaleDown(t *testing.T) {
 			autoscaler, err := setupAutoscaler(setupConfig)
 			assert.NoError(t, err)
 			autoscaler.GracefulDegradationLoopCount = tc.gracefulDegradationLoopCount
+			// gridscale: The default processor resets GracefulDegradationLoopCount before the scale down. Upstream does not
+			// notice, because it deletes nodes asynchronously and checks the result before the deletion has happened.
+			autoscaler.processors.PodListProcessor = pods.NewDefaultPodListProcessor()
 			autoscaler.initialized = true
 
 			mocks.allPodLister.On("List").Return([]*apiv1.Pod{}, nil)

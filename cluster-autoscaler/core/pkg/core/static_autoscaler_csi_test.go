@@ -153,11 +153,10 @@ func TestStaticAutoscalerCSI(t *testing.T) {
 		"scale-down: single pod left with 6 volumes": {
 			nodeGroups: map[*testNodeGroupCSI]int{node1GroupCSI: 3},
 			pods: []*apiv1.Pod{
-				// The pod can move to an empty node, allowing its original node and one
-				// of the empty nodes to be removed.
+				// gridscale: The first node of a pool is never removed, so both empty nodes are.
 				buildCSITestPod("scheduled-0", podVolUse, node1GroupCSI.name+"-0"),
 			},
-			expectedScaleDowns: map[string][]string{node1GroupCSI.name: {node1GroupCSI.name + "-0", node1GroupCSI.name + "-1"}},
+			expectedScaleDowns: map[string][]string{node1GroupCSI.name: {node1GroupCSI.name + "-1", node1GroupCSI.name + "-2"}},
 		},
 		"scale-down: pods are rebalanced within CSI volume limits": {
 			nodeGroups: map[*testNodeGroupCSI]int{node1GroupCSI: 3},
