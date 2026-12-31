@@ -1194,7 +1194,7 @@ func TestStaticAutoscalerRunOncePodsWithPriorities(t *testing.T) {
 	mock.AssertExpectationsForObjects(t, allPodListerMock,
 		podDisruptionBudgetListerMock, daemonSetListerMock, onScaleUpMock, onScaleDownMock)
 
-	// Mark unneeded nodes.
+	// Mark unneeded nodes. Use a short time advance (< ScaleDownUnneededTime) so that n1 is not yet eligible for deletion.
 	readyNodeLister.SetNodes([]*apiv1.Node{n1, n2, n3})
 	allNodeLister.SetNodes([]*apiv1.Node{n1, n2, n3})
 	allPodListerMock.On("List").Return([]*apiv1.Pod{p1, p2, p3, p4, p5}, nil).Once()
@@ -1203,7 +1203,7 @@ func TestStaticAutoscalerRunOncePodsWithPriorities(t *testing.T) {
 
 	ng2.SetTargetSize(2)
 
-	err = autoscaler.RunOnce(time.Now().Add(2 * time.Hour))
+	err = autoscaler.RunOnce(time.Now().Add(30 * time.Second))
 	assert.NoError(t, err)
 	mock.AssertExpectationsForObjects(t, allPodListerMock,
 		podDisruptionBudgetListerMock, daemonSetListerMock, onScaleUpMock, onScaleDownMock)
@@ -1647,9 +1647,10 @@ func TestStaticAutoscalerRunOnceWithExistingDeletionCandidateNodes(t *testing.T)
 		deletionCandidateStalenessTTL  time.Duration
 	}{
 		{
-			name:                           "All deletion candidate nodes with standard TTL",
-			allNodes:                       []*apiv1.Node{n1, n2, n3},
-			expectedDeletionCandidateNodes: []*apiv1.Node{n1},
+			name:     "All deletion candidate nodes with standard TTL",
+			allNodes: []*apiv1.Node{n1, n2, n3},
+			// gridscale: n1 is the node to be removed, but the provider always removes the last node of the pool.
+			expectedDeletionCandidateNodes: []*apiv1.Node{n3},
 			deletionCandidateStalenessTTL:  time.Minute * 5,
 		},
 		{
