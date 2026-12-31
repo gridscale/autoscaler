@@ -135,7 +135,7 @@ Modify the following `Tiltfile` to rebuild and deploy the container image into a
 2. Use the YML below to create the namespace automatically.
 3. Modify the `Tiltfile`:
    1. Replace `<your-test-project>` with an actual project at `https://registry.kubecuddle.io`
-   2. Replace `gsk-v1.32.5` with the version used in `cluster-autoscaler-autodiscover.yaml`
+   2. Replace `gsk-v1.37.0` with the version used in `cluster-autoscaler-autodiscover.yaml`
 4. Run `tilt up` to start Tilt
 5. Open Tilt in your browser and build the binary by clicking on the `binary` resource. Do this every time you change the Go code.
 
@@ -150,7 +150,7 @@ local_resource(
 )
 
 docker_build(
-    ref = "registry.kubecuddle.io/<your-test-project>/cluster-autoscaler:gsk-v1.32.5",
+    ref = "registry.kubecuddle.io/<your-test-project>/cluster-autoscaler:gsk-v1.37.0",
     context = ".",
     dockerfile = "Dockerfile.amd64",
     only = [
@@ -173,3 +173,20 @@ kind: Namespace
 metadata:
   name: gsk-autoscaler
 ```
+
+## Core module
+
+Since 1.37, the core of the cluster-autoscaler is no longer part of this repository. Upstream moved it to the Go module
+`sigs.k8s.io/cluster-autoscaler`. gridscale has to change the scale down in the core, so this fork contains a copy of the
+module in `cluster-autoscaler/core`, which is used through a `replace` in `cluster-autoscaler/go.mod`.
+
+The changes compared to upstream are:
+
+- `pkg/gs`: helpers for the node order in a pool
+- `pkg/core/scaledown/actuation/actuator_gs.go`: scale down that always removes the last nodes of a pool
+- `pkg/core/scaledown/scaledown.go`, `pkg/core/static_autoscaler.go`, `pkg/core/static_autoscaler_gs.go`: use this scale
+  down, never remove the first node of a pool, clean up taints on exit
+- tests in `pkg/core`, adapted to this behavior
+
+To update the core, download the version required in `cluster-autoscaler/go.mod` with
+`go mod download -json sigs.k8s.io/cluster-autoscaler@<version>`, replace the copy with it and apply these changes again.
