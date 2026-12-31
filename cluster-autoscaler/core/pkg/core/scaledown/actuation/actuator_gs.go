@@ -3,13 +3,14 @@ package actuation
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
 	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaledown/budgets"
 	"sigs.k8s.io/cluster-autoscaler/pkg/core/scaledown/status"
-	"sigs.k8s.io/cluster-autoscaler/pkg/gs"
 	"sigs.k8s.io/cluster-autoscaler/pkg/metrics"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 	"sigs.k8s.io/cluster-autoscaler/pkg/utils/taints"
@@ -26,7 +27,7 @@ type NodeGroupWithNodes struct {
 }
 
 // groupNodesByNodeGroup groups empty and drain nodes by their node group.
-// The nodes in each group are sorted by their index in the node pool.
+// If sortByNodeName is true, the nodes in each group will be sorted alphabetically by node name.
 func (a *Actuator) groupNodesByNodeGroup(ctx context.Context, empty, drain, all []*apiv1.Node) (map[string]NodeGroupWithNodes, errors.AutoscalerError) {
 	grouped := map[string]NodeGroupWithNodes{}
 	for _, node := range empty {
@@ -86,11 +87,23 @@ func (a *Actuator) groupNodesByNodeGroup(ctx context.Context, empty, drain, all 
 		grouped[nodeGroup.Id()] = currentNodeGroupWithNodes
 	}
 
-	// Sort the nodes by their index in the pool, so that the last n nodes are the ones the provider removes.
+	// sort the nodes alphabetically by node name in each group
 	for _, nodeGroupWithNodes := range grouped {
-		gs.SortNodesByIndex(nodeGroupWithNodes.Empty)
-		gs.SortNodesByIndex(nodeGroupWithNodes.Drain)
-		gs.SortNodesByIndex(nodeGroupWithNodes.All)
+		sort.Slice(nodeGroupWithNodes.Empty, func(i, j int) bool {
+			iNameLower := strings.ToLower(nodeGroupWithNodes.Empty[i].Name)
+			jNameLower := strings.ToLower(nodeGroupWithNodes.Empty[j].Name)
+			return iNameLower < jNameLower
+		})
+		sort.Slice(nodeGroupWithNodes.Drain, func(i, j int) bool {
+			iNameLower := strings.ToLower(nodeGroupWithNodes.Drain[i].Name)
+			jNameLower := strings.ToLower(nodeGroupWithNodes.Drain[j].Name)
+			return iNameLower < jNameLower
+		})
+		sort.Slice(nodeGroupWithNodes.All, func(i, j int) bool {
+			iNameLower := strings.ToLower(nodeGroupWithNodes.All[i].Name)
+			jNameLower := strings.ToLower(nodeGroupWithNodes.All[j].Name)
+			return iNameLower < jNameLower
+		})
 	}
 	return grouped, nil
 }
@@ -123,7 +136,6 @@ func (a *Actuator) StartDeletionForGridscaleProvider(ctx context.Context, empty,
 	}
 
 	var scaledDownNodes []*status.ScaleDownNode
-	deletionStarted := false
 	// Scale down nodes for each node group. One node group at a time.
 	for nodeGroupID, nodeGroupWithNodes := range nodesToDeleteByNodeGroup {
 		klog.V(4).Infof(" ------ Start scaling down nodes for node group %s", nodeGroupID)
@@ -142,8 +154,8 @@ func (a *Actuator) StartDeletionForGridscaleProvider(ctx context.Context, empty,
 			drainToDeleteByGroup = append(drainToDeleteByGroup, bucket.Nodes...)
 		}
 		if len(emptyToDeleteByGroup) == 0 && len(drainToDeleteByGroup) == 0 {
-			klog.V(4).Infof(" ------ Skipping scaling down nodes for node group %s because no empty or drain nodes are present to be deleted", nodeGroupID)
-			continue
+			klog.V(4).Infof(" ------ Aborting scaling down nodes for node group %s because no empty or drain nodes are present to be deleted", nodeGroupID)
+			return status.ScaleDownNoNodeDeleted, nil, nil // FIXME: Shouldn't we move on to the next group instead of returning?
 		}
 
 		klog.V(4).Infof("[**]Original empty nodes in node group %s (count: %d):", nodeGroupID, len(emptyToDeleteByGroup))
@@ -249,11 +261,7 @@ func (a *Actuator) StartDeletionForGridscaleProvider(ctx context.Context, empty,
 		for _, finishFunc := range finishFuncList {
 			finishFunc(status.NodeDeleteOk, nil)
 		}
-		deletionStarted = true
 		klog.V(4).Infof(" ------ Finish scaling down nodes for node group %s", nodeGroupID)
-	}
-	if !deletionStarted {
-		return status.ScaleDownNoNodeDeleted, nil, nil
 	}
 	klog.V(4).Infof("Finish scaling down nodes")
 	return status.ScaleDownNodeDeleteStarted, scaledDownNodes, nil

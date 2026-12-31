@@ -182,7 +182,7 @@ module in `cluster-autoscaler/core`, which is used through a `replace` in `clust
 
 The changes compared to upstream are:
 
-- `pkg/gs`: helpers for the node order in a pool
+- `pkg/gs`: helpers to ignore the first node of a pool
 - `pkg/core/scaledown/actuation/actuator_gs.go`: scale down that always removes the last nodes of a pool
 - `pkg/core/scaledown/scaledown.go`, `pkg/core/static_autoscaler.go`, `pkg/core/static_autoscaler_gs.go`: use this scale
   down, never remove the first node of a pool, clean up taints on exit
