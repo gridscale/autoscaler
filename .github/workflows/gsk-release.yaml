@@ -3,37 +3,42 @@ name: GSK - Build and push Docker image for gridscale's Cluster Autoscaler
 on:
   push:
     tags:
-      - "gsk-v*"
+      - "*"
 
-permissions:
-  contents: read
+env:
+  GOVERSION: "1.26.0"
 
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v2
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+      - name: Set up Go
+        uses: actions/setup-go@v2
+        with:
+          go-version: '${{ env.GOVERSION }}'
+
+      - name: Change directory to cluster-autoscaler and build binary
+        working-directory: ./cluster-autoscaler
+        run: |
+          make build-arch-amd64
 
       - name: Login to Docker registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v1
         with:
           registry: registry.kubecuddle.io
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      # The Dockerfile compiles the binary itself.
       - name: Build and push Docker image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v2
         with:
           context: ./cluster-autoscaler
+          file: ./cluster-autoscaler/Dockerfile
           push: true
           platforms: linux/amd64
           build-args: |
             GOARCH=amd64
-            BUILD_TAGS=gridscale
-            LDFLAGS=-s -X k8s.io/autoscaler/cluster-autoscaler/version.ClusterAutoscalerVersion=${{ github.ref_name }}
           tags: registry.kubecuddle.io/k8s/cluster-autoscaler:${{ github.ref_name }}
