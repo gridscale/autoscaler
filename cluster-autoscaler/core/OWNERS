@@ -1,0 +1,14 @@
+approvers:
+- sig-autoscaling-leads
+- aleksandra-malinowska
+- BigDarkClown
+- towca
+- x13n
+reviewers:
+- aleksandra-malinowska
+- BigDarkClown
+- Choraden
+- x13n
+- elmiko
+- mtrqq
+- norbertcyran

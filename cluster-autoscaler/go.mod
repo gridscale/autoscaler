@@ -29,6 +29,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/google/go-querystring v1.1.0
 	github.com/google/uuid v1.6.0
+	github.com/gridscale/gsclient-go/v3 v3.16.0
 	github.com/jmattheis/goverter v1.4.0
 	github.com/jmespath-community/go-jmespath v1.1.1
 	github.com/json-iterator/go v1.1.12
@@ -331,3 +332,5 @@ replace k8s.io/externaljwt => k8s.io/externaljwt v0.37.1
 replace k8s.io/cri-streaming => k8s.io/cri-streaming v0.37.1
 
 replace k8s.io/streaming => k8s.io/streaming v0.37.1
+
+replace sigs.k8s.io/cluster-autoscaler => ./core
