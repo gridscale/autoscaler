@@ -59,6 +59,9 @@ type Actuator interface {
 	// Actuator to ignore some of them e.g. if max configured level of
 	// parallelism is reached.
 	StartDeletion(ctx context.Context, empty, needDrain []*apiv1.Node) (status.ScaleDownResult, []*status.ScaleDownNode, errors.AutoscalerError)
+	// StartDeletionForGridscaleProvider is similar to StartDeletion but
+	// it is used for gridscale provider.
+	StartDeletionForGridscaleProvider(ctx context.Context, empty, needDrain, all []*apiv1.Node) (status.ScaleDownResult, []*status.ScaleDownNode, errors.AutoscalerError)
 	// StartForceDeletion triggers a new forced deletion process. It bypasses PDBs and forcefully deletes the pods and the nodes.
 	StartForceDeletion(ctx context.Context, empty, needDrain []*apiv1.Node) (status.ScaleDownResult, []*status.ScaleDownNode, errors.AutoscalerError)
 	// CheckStatus returns an immutable snapshot of ongoing deletions.

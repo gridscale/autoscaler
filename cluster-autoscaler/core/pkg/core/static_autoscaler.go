@@ -46,6 +46,7 @@ import (
 	"sigs.k8s.io/cluster-autoscaler/pkg/debuggingsnapshot"
 	"sigs.k8s.io/cluster-autoscaler/pkg/estimator"
 	"sigs.k8s.io/cluster-autoscaler/pkg/expander"
+	"sigs.k8s.io/cluster-autoscaler/pkg/gs"
 	"sigs.k8s.io/cluster-autoscaler/pkg/metrics"
 	"sigs.k8s.io/cluster-autoscaler/pkg/observers/loopstart"
 	"sigs.k8s.io/cluster-autoscaler/pkg/observers/nodegroupchange"
@@ -937,6 +938,17 @@ func (a *StaticAutoscaler) scaleDown(ctx context.Context, state *loopState) caer
 		}
 	}
 
+	// Gridscale modification: GSK does not support empty node pools. Thus, the first node of each pool must be removed
+	// from the scale down candidates.
+	//
+	// Why filter here? We could have implemented the nodes.ScaleDownNodeProcessor interface with a similar implementation.
+	// While that would fit better into the design of this program, the custom processor would have to be injected wherever
+	// the processor list of this autoscaler is set up. This one line is simpler to maintain than multiple injection points
+	// (tests, main, ...).
+	logger.V(4).Info("Found scale down candidates", "count", len(scaleDownCandidates))
+	scaleDownCandidates = gs.SliceWithoutZeroNode(scaleDownCandidates)
+	logger.V(4).Info("Scale down candidates after potential zero node removal", "count", len(scaleDownCandidates))
+
 	typedErr := a.scaleDownPlanner.UpdateClusterState(ctx, podDestinations, scaleDownCandidates, state.scaleDownActuationStatus, state.currentTime)
 	// Update clusterStateRegistry and metrics regardless of whether ScaleDown was successful or not.
 	unneededNodes := a.scaleDownPlanner.UnneededNodes()
@@ -980,7 +992,7 @@ func (a *StaticAutoscaler) scaleDown(ctx context.Context, state *loopState) caer
 		scaleDownStart := time.Now()
 		metrics.UpdateLastTime(metrics.ScaleDown, scaleDownStart)
 		empty, needDrain := a.scaleDownPlanner.NodesToDelete(ctx, state.currentTime)
-		scaleDownResult, scaledDownNodes, typedErr := a.scaleDownActuator.StartDeletion(ctx, empty, needDrain)
+		scaleDownResult, scaledDownNodes, typedErr := a.scaleDownActuator.StartDeletionForGridscaleProvider(ctx, empty, needDrain, scaleDownCandidates)
 		state.scaleDownStatus.Result = scaleDownResult
 		state.scaleDownStatus.ScaledDownNodes = scaledDownNodes
 		metrics.UpdateDurationFromStart(ctx, metrics.ScaleDown, scaleDownStart)
@@ -1381,6 +1393,7 @@ func (a *StaticAutoscaler) ExitCleanUp() {
 	a.CloudProvider.Cleanup(context.TODO())
 
 	a.clusterStateRegistry.Stop()
+	a.cleanUpTaintsForAllNodes()
 }
 
 func (a *StaticAutoscaler) obtainNodeLists(ctx context.Context, draSnapshot *drasnapshot.Snapshot, csiSnapshot *csisnapshot.Snapshot) ([]*apiv1.Node, []*apiv1.Node, caerrors.AutoscalerError) {
