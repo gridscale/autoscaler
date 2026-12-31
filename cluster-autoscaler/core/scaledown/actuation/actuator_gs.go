@@ -30,7 +30,7 @@ type NodeGroupWithNodes struct {
 func (a *Actuator) groupNodesByNodeGroup(empty, drain, all []*apiv1.Node) (map[string]NodeGroupWithNodes, errors.AutoscalerError) {
 	grouped := map[string]NodeGroupWithNodes{}
 	for _, node := range empty {
-		nodeGroup, err := a.ctx.CloudProvider.NodeGroupForNode(node)
+		nodeGroup, err := a.autoscalingCtx.CloudProvider.NodeGroupForNode(node)
 		if err != nil {
 			return nil, errors.NewAutoscalerErrorf(errors.CloudProviderError, "failed to find node group for %s: %v", node.Name, err)
 		}
@@ -49,7 +49,7 @@ func (a *Actuator) groupNodesByNodeGroup(empty, drain, all []*apiv1.Node) (map[s
 	}
 
 	for _, node := range drain {
-		nodeGroup, err := a.ctx.CloudProvider.NodeGroupForNode(node)
+		nodeGroup, err := a.autoscalingCtx.CloudProvider.NodeGroupForNode(node)
 		if err != nil {
 			return nil, errors.NewAutoscalerErrorf(errors.CloudProviderError, "failed to find node group for %s: %v", node.Name, err)
 		}
@@ -68,7 +68,7 @@ func (a *Actuator) groupNodesByNodeGroup(empty, drain, all []*apiv1.Node) (map[s
 	}
 
 	for _, node := range all {
-		nodeGroup, err := a.ctx.CloudProvider.NodeGroupForNode(node)
+		nodeGroup, err := a.autoscalingCtx.CloudProvider.NodeGroupForNode(node)
 		if err != nil {
 			return nil, errors.NewAutoscalerErrorf(errors.CloudProviderError, "failed to find node group for %s: %v", node.Name, err)
 		}
@@ -182,10 +182,10 @@ func (a *Actuator) StartDeletionForGridscaleProvider(empty, drain, all []*apiv1.
 		// Clean taint from OLD to-be-deleted nodes
 		oldToBeDeletedNodes := append(emptyToDeleteByGroup, drainToDeleteByGroup...)
 		for _, node := range oldToBeDeletedNodes {
-			if _, err := taints.CleanDeletionCandidate(node, a.ctx.ClientSet); err != nil {
+			if _, err := taints.CleanDeletionCandidate(node, a.autoscalingCtx.ClientSet); err != nil {
 				klog.Warningf("failed to clean taint DeletionCandidateTaint from node %s: %v", node.Name, err)
 			}
-			if _, err := taints.CleanToBeDeleted(node, a.ctx.ClientSet, a.ctx.CordonNodeBeforeTerminate); err != nil {
+			if _, err := taints.CleanToBeDeleted(node, a.autoscalingCtx.ClientSet, a.autoscalingCtx.CordonNodeBeforeTerminate); err != nil {
 				klog.Warningf("failed to clean taint ToBeDeletedTaint from node %s: %v", node.Name, err)
 			}
 		}
@@ -223,7 +223,7 @@ func (a *Actuator) StartDeletionForGridscaleProvider(empty, drain, all []*apiv1.
 		defer func() {
 			klog.V(4).Infof("Cleaning taint from to-be-deleted nodes for node group %s", nodeGroupID)
 			for _, node := range nodesToDeleteByGroup {
-				taints.CleanToBeDeleted(node, a.ctx.ClientSet, a.ctx.CordonNodeBeforeTerminate)
+				taints.CleanToBeDeleted(node, a.autoscalingCtx.ClientSet, a.autoscalingCtx.CordonNodeBeforeTerminate)
 			}
 		}()
 		klog.V(4).Infof("Finish tainting to-be-deleted nodes for node group %s", nodeGroupID)
@@ -231,7 +231,7 @@ func (a *Actuator) StartDeletionForGridscaleProvider(empty, drain, all []*apiv1.
 		for _, drainNode := range nodesToDeleteByGroup {
 			if sdNode, err := a.scaleDownNodeToReport(drainNode, true); err == nil {
 				klog.V(0).Infof("Scale-down: removing node %s, utilization: %v, pods to reschedule: %s", drainNode.Name, sdNode.UtilInfo, joinPodNames(sdNode.EvictedPods))
-				a.ctx.LogRecorder.Eventf(apiv1.EventTypeNormal, "ScaleDown", "Scale-down: removing node %s, utilization: %v, pods to reschedule: %s", drainNode.Name, sdNode.UtilInfo, joinPodNames(sdNode.EvictedPods))
+				a.autoscalingCtx.LogRecorder.Eventf(apiv1.EventTypeNormal, "ScaleDown", "Scale-down: removing node %s, utilization: %v, pods to reschedule: %s", drainNode.Name, sdNode.UtilInfo, joinPodNames(sdNode.EvictedPods))
 				scaledDownNodes = append(scaledDownNodes, sdNode)
 			} else {
 				klog.Errorf("Scale-down: couldn't report scaled down node, err: %v", err)
@@ -271,7 +271,7 @@ func (a *Actuator) drainNodesSyncForGridscaleProvider(nodeGroupID string, nodes 
 		klog.Errorf("Scale-down: couldn't create delete snapshot, err: %v", err)
 		nodeDeleteResult := status.NodeDeleteResult{ResultType: status.NodeDeleteErrorInternal, Err: errors.NewAutoscalerErrorf(errors.InternalError, "createSnapshot returned error %v", err)}
 		for _, node := range nodes {
-			a.nodeDeletionScheduler.AbortNodeDeletion(node, nodeGroupID, true, "failed to create delete snapshot", nodeDeleteResult)
+			a.nodeDeletionScheduler.AbortNodeDeletionDueToError(node, nodeGroupID, true, "failed to create delete snapshot", nodeDeleteResult)
 		}
 		return nil, errors.NewAutoscalerErrorf(errors.InternalError, "couldn't create delete snapshot, err: %v", err)
 	}
@@ -280,11 +280,11 @@ func (a *Actuator) drainNodesSyncForGridscaleProvider(nodeGroupID string, nodes 
 		if err != nil {
 			klog.Errorf("Scale-down: can't retrieve node %q from snapshot, err: %v", node.Name, err)
 			nodeDeleteResult := status.NodeDeleteResult{ResultType: status.NodeDeleteErrorInternal, Err: errors.NewAutoscalerErrorf(errors.InternalError, "nodeInfos.Get for %q returned error: %v", node.Name, err)}
-			a.nodeDeletionScheduler.AbortNodeDeletion(node, nodeGroupID, true, "failed to get node info", nodeDeleteResult)
+			a.nodeDeletionScheduler.AbortNodeDeletionDueToError(node, nodeGroupID, true, "failed to get node info", nodeDeleteResult)
 			continue
 		}
 		a.nodeDeletionTracker.StartDeletionWithDrain(nodeGroupID, node.Name)
-		evictionResults, err := a.nodeDeletionScheduler.evictor.DrainNode(a.ctx, nodeInfo)
+		evictionResults, err := a.nodeDeletionScheduler.evictor.DrainNode(a.autoscalingCtx, nodeInfo)
 		klog.V(4).Infof("Scale-down: drain results for node %s: %v", node.Name, evictionResults)
 		if err != nil {
 			a.nodeDeletionTracker.EndDeletion(nodeGroupID, node.Name, status.NodeDeleteResult{
@@ -292,7 +292,7 @@ func (a *Actuator) drainNodesSyncForGridscaleProvider(nodeGroupID string, nodes 
 				ResultType:         status.NodeDeleteErrorFailedToEvictPods,
 				PodEvictionResults: evictionResults,
 			})
-			a.ctx.Recorder.Eventf(node, apiv1.EventTypeWarning, "ScaleDownFailed", "failed to drain the node: %v", err)
+			a.autoscalingCtx.Recorder.Eventf(node, apiv1.EventTypeWarning, "ScaleDownFailed", "failed to drain the node: %v", err)
 			return nil, errors.NewAutoscalerErrorf(errors.ApiCallError, "couldn't drain node %q", node)
 		}
 		nodeName := node.Name

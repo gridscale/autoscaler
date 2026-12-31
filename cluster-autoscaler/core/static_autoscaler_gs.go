@@ -13,8 +13,8 @@ func (a *StaticAutoscaler) cleanUpTaintsForAllNodes() {
 			a.AutoscalingContext.ClientSet, a.Recorder, a.CordonNodeBeforeTerminate)
 		if a.AutoscalingContext.AutoscalingOptions.MaxBulkSoftTaintCount == 0 {
 			// Clean old taints if soft taints handling is disabled
-			taints.CleanAllDeletionCandidates(readyNodes,
-				a.AutoscalingContext.ClientSet, a.Recorder)
+			taints.CleanAllTaints(readyNodes,
+				a.AutoscalingContext.ClientSet, a.Recorder, taints.DeletionCandidateTaintKey, false)
 		}
 	}
 	a.initialized = true
