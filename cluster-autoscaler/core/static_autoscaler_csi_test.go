@@ -306,10 +306,9 @@ func TestStaticAutoscalerCSI(t *testing.T) {
 			// Run one autoscaler loop.
 			require.NoError(t, autoscaler.RunOnce(now.Add(2*time.Minute)))
 
-			// Scale-down is a multi-iteration process (mark unneeded -> taint -> delete after delay).
-			// Run one more loop to allow the actuator to call the cloud provider ScaleDown callbacks.
+			// The first loop marked the nodes as unneeded, and the second one, past ScaleDownUnneededTime, deleted them.
+			// Do not run another loop: the listers still return the deleted nodes, so it could delete them again.
 			if len(tc.expectedScaleDowns) > 0 {
-				require.NoError(t, autoscaler.RunOnce(now.Add(4*time.Minute)))
 				for range allExpectedScaleDowns {
 					select {
 					case <-setupConfig.nodesDeleted:
