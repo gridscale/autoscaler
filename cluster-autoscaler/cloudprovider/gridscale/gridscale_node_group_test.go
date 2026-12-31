@@ -65,7 +65,7 @@ func TestNodeGroup_Nodes(t *testing.T) {
 			return make([]gsclient.Server, 0), nil
 		}
 
-		nodes, err := group.Nodes()
+		nodes, err := group.Nodes(context.Background())
 		require.NoError(t, err)
 		require.Len(t, nodes, 0)
 	})
@@ -86,7 +86,7 @@ func TestNodeGroup_Nodes(t *testing.T) {
 			}, nil
 		}
 
-		nodes, err := group.Nodes()
+		nodes, err := group.Nodes(context.Background())
 		require.NoError(t, err)
 		require.Len(t, nodes, 0)
 	})
@@ -98,7 +98,7 @@ func TestNodeGroup_Nodes(t *testing.T) {
 			return nil, errors.New("some unexpected error")
 		}
 
-		nodes, err := group.Nodes()
+		nodes, err := group.Nodes(context.Background())
 		assert.Error(t, err)
 		assert.Empty(t, nodes)
 	})
@@ -130,7 +130,7 @@ func TestNodeGroup_Nodes(t *testing.T) {
 			}, nil
 		}
 
-		nodes, err := group.Nodes()
+		nodes, err := group.Nodes(context.Background())
 		require.NoError(t, err)
 		assert.Empty(t, nodes)
 	})
@@ -183,7 +183,7 @@ func TestNodeGroup_Nodes(t *testing.T) {
 			}, nil
 		}
 
-		nodes, err := group.Nodes()
+		nodes, err := group.Nodes(context.Background())
 		require.NoError(t, err)
 		assert.Len(t, nodes, 2)
 	})
@@ -220,7 +220,7 @@ func TestNodeGroup_Nodes(t *testing.T) {
 			}, nil
 		}
 
-		nodes, err := group.Nodes()
+		nodes, err := group.Nodes(context.Background())
 		require.NoError(t, err)
 		assert.Len(t, nodes, 1)
 	})
@@ -255,7 +255,7 @@ func TestNodeGroup_Nodes(t *testing.T) {
 			}, nil
 		}
 
-		nodes, err := group.Nodes()
+		nodes, err := group.Nodes(context.Background())
 		require.NoError(t, err)
 
 		// Why 2 nodes? Because the implementation will fallback to matching servers based on their name.

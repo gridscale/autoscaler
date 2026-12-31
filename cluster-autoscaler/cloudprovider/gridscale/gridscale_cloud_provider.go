@@ -17,6 +17,7 @@ limitations under the License.
 package gridscale
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -24,13 +25,26 @@ import (
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/autoscaler/cluster-autoscaler/cloudprovider"
-	"k8s.io/autoscaler/cluster-autoscaler/config"
-	"k8s.io/autoscaler/cluster-autoscaler/utils/errors"
+	"k8s.io/client-go/informers"
 	"k8s.io/klog/v2"
+	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider"
+	"sigs.k8s.io/cluster-autoscaler/pkg/cloudprovider/builder"
+	"sigs.k8s.io/cluster-autoscaler/pkg/config"
+	coreoptions "sigs.k8s.io/cluster-autoscaler/pkg/core/options"
+	"sigs.k8s.io/cluster-autoscaler/pkg/utils/errors"
 )
 
+// ProviderName is the cloud provider name for gridscale.
+const ProviderName = "gridscale"
+
 const gridscaleProviderIDPrefix = "gridscale.io://"
+
+func init() {
+	builder.RegisterCloudProvider(ProviderName, func(opts *coreoptions.AutoscalerOptions, do cloudprovider.NodeGroupDiscoveryOptions, rl *cloudprovider.ResourceLimiter, _ informers.SharedInformerFactory) cloudprovider.CloudProvider {
+		return BuildGridscale(opts.AutoscalingOptions, do, rl)
+	})
+	builder.SetDefaultCloudProvider(ProviderName)
+}
 
 var _ cloudprovider.CloudProvider = (*gridscaleCloudProvider)(nil)
 
@@ -49,11 +63,11 @@ func newgridscaleCloudProvider(manager *Manager, rl *cloudprovider.ResourceLimit
 
 // Name returns name of the cloud provider.
 func (d *gridscaleCloudProvider) Name() string {
-	return cloudprovider.GridscaleProviderName
+	return ProviderName
 }
 
 // NodeGroups returns all node groups configured for this cloud provider.
-func (d *gridscaleCloudProvider) NodeGroups() []cloudprovider.NodeGroup {
+func (d *gridscaleCloudProvider) NodeGroups(context.Context) []cloudprovider.NodeGroup {
 	nodeGroups := make([]cloudprovider.NodeGroup, len(d.manager.nodeGroups))
 	for i, ng := range d.manager.nodeGroups {
 		nodeGroups[i] = ng
@@ -64,7 +78,7 @@ func (d *gridscaleCloudProvider) NodeGroups() []cloudprovider.NodeGroup {
 // NodeGroupForNode returns the node group for the given node, nil if the node
 // should not be processed by cluster autoscaler, or non-nil error if such
 // occurred. Must be implemented.
-func (d *gridscaleCloudProvider) NodeGroupForNode(node *apiv1.Node) (cloudprovider.NodeGroup, error) {
+func (d *gridscaleCloudProvider) NodeGroupForNode(ctx context.Context, node *apiv1.Node) (cloudprovider.NodeGroup, error) {
 	providerID := node.Spec.ProviderID
 	nodeID := toNodeID(providerID)
 
@@ -75,7 +89,7 @@ func (d *gridscaleCloudProvider) NodeGroupForNode(node *apiv1.Node) (cloudprovid
 	// proceed with this.
 	for _, group := range d.manager.nodeGroups {
 		klog.V(5).Infof("iterating over node group %q", group.Id())
-		nodes, err := group.Nodes()
+		nodes, err := group.Nodes(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -98,19 +112,19 @@ func (d *gridscaleCloudProvider) NodeGroupForNode(node *apiv1.Node) (cloudprovid
 }
 
 // HasInstance returns whether a given node has a corresponding instance in this cloud provider
-func (d *gridscaleCloudProvider) HasInstance(node *apiv1.Node) (bool, error) {
+func (d *gridscaleCloudProvider) HasInstance(ctx context.Context, node *apiv1.Node) (bool, error) {
 	return true, cloudprovider.ErrNotImplemented
 }
 
 // Pricing returns pricing model for this cloud provider or error if not
 // available. Implementation optional.
-func (d *gridscaleCloudProvider) Pricing() (cloudprovider.PricingModel, errors.AutoscalerError) {
+func (d *gridscaleCloudProvider) Pricing(context.Context) (cloudprovider.PricingModel, errors.AutoscalerError) {
 	return nil, cloudprovider.ErrNotImplemented
 }
 
 // GetAvailableMachineTypes get all machine types that can be requested from
 // the cloud provider. Implementation optional.
-func (d *gridscaleCloudProvider) GetAvailableMachineTypes() ([]string, error) {
+func (d *gridscaleCloudProvider) GetAvailableMachineTypes(context.Context) ([]string, error) {
 	return []string{}, nil
 }
 
@@ -119,6 +133,7 @@ func (d *gridscaleCloudProvider) GetAvailableMachineTypes() ([]string, error) {
 // side. The node group is not returned by NodeGroups() until it is created.
 // Implementation optional.
 func (d *gridscaleCloudProvider) NewNodeGroup(
+	ctx context.Context,
 	machineType string,
 	labels map[string]string,
 	systemLabels map[string]string,
@@ -130,35 +145,35 @@ func (d *gridscaleCloudProvider) NewNodeGroup(
 
 // GetResourceLimiter returns struct containing limits (max, min) for
 // resources (cores, memory etc.).
-func (d *gridscaleCloudProvider) GetResourceLimiter() (*cloudprovider.ResourceLimiter, error) {
+func (d *gridscaleCloudProvider) GetResourceLimiter(context.Context) (*cloudprovider.ResourceLimiter, error) {
 	return d.resourceLimiter, nil
 }
 
 // GPULabel returns the label added to nodes with GPU resource.
-func (d *gridscaleCloudProvider) GPULabel() string {
+func (d *gridscaleCloudProvider) GPULabel(context.Context) string {
 	return ""
 }
 
 // GetAvailableGPUTypes return all available GPU types cloud provider supports.
-func (d *gridscaleCloudProvider) GetAvailableGPUTypes() map[string]struct{} {
+func (d *gridscaleCloudProvider) GetAvailableGPUTypes(context.Context) map[string]struct{} {
 	return nil
 }
 
 // Cleanup cleans up open resources before the cloud provider is destroyed,
 // i.e. go routines etc.
-func (d *gridscaleCloudProvider) Cleanup() error {
+func (d *gridscaleCloudProvider) Cleanup(context.Context) error {
 	return nil
 }
 
 // Refresh is called before every main loop and can be used to dynamically
 // update cloud provider state. In particular the list of node groups returned
 // by NodeGroups() can change as a result of CloudProvider.Refresh().
-func (d *gridscaleCloudProvider) Refresh() error {
+func (d *gridscaleCloudProvider) Refresh(ctx context.Context) error {
 	klog.V(4).Info("Refreshing node group cache")
-	return d.manager.Refresh()
+	return d.manager.Refresh(ctx)
 }
 
-func (d *gridscaleCloudProvider) GetNodeGpuConfig(node *apiv1.Node) *cloudprovider.GpuConfig {
+func (d *gridscaleCloudProvider) GetNodeGpuConfig(ctx context.Context, node *apiv1.Node) *cloudprovider.GpuConfig {
 	return nil
 }
 
