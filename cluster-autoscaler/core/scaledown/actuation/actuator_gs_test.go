@@ -44,6 +44,12 @@ func TestStartDeletionForGridscaleProvider(t *testing.T) {
 			wantResult:  status.ScaleDownNodeDeleteStarted,
 			wantDeleted: []string{"a-10", "a-11"},
 		},
+		"pools without nodes to remove do not stop the other pools": {
+			poolSizes:   map[string]int{"a": 3, "b": 3, "c": 3, "d": 3, "e": 3, "f": 3},
+			empty:       []string{"b-1", "e-1"},
+			wantResult:  status.ScaleDownNodeDeleteStarted,
+			wantDeleted: []string{"b-2", "e-2"},
+		},
 		"reports that nothing was deleted if there is nothing to remove": {
 			poolSizes:  map[string]int{"a": 3, "b": 3},
 			wantResult: status.ScaleDownNoNodeDeleted,
