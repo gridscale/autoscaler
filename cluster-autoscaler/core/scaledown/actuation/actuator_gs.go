@@ -135,7 +135,6 @@ func (a *Actuator) StartDeletionForGridscaleProvider(empty, drain, all []*apiv1.
 	}
 
 	var scaledDownNodes []*status.ScaleDownNode
-	deletionStarted := false
 	// Scale down nodes for each node group. One node group at a time.
 	for nodeGroupID, nodeGroupWithNodes := range nodesToDeleteByNodeGroup {
 		klog.V(4).Infof(" ------ Start scaling down nodes for node group %s", nodeGroupID)
@@ -153,8 +152,8 @@ func (a *Actuator) StartDeletionForGridscaleProvider(empty, drain, all []*apiv1.
 			drainToDeleteByGroup = append(drainToDeleteByGroup, bucket.Nodes...)
 		}
 		if len(emptyToDeleteByGroup) == 0 && len(drainToDeleteByGroup) == 0 {
-			klog.V(4).Infof(" ------ Skipping scaling down nodes for node group %s because no empty or drain nodes are present to be deleted", nodeGroupID)
-			continue
+			klog.V(4).Infof(" ------ Aborting scaling down nodes for node group %s because no empty or drain nodes are present to be deleted", nodeGroupID)
+			return status.ScaleDownNoNodeDeleted, nil, nil // FIXME: Shouldn't we move on to the next group instead of returning?
 		}
 
 		klog.V(4).Infof("[**]Original empty nodes in node group %s (count: %d):", nodeGroupID, len(emptyToDeleteByGroup))
@@ -260,10 +259,6 @@ func (a *Actuator) StartDeletionForGridscaleProvider(empty, drain, all []*apiv1.
 			finishFunc(status.NodeDeleteOk, nil)
 		}
 		klog.V(4).Infof(" ------ Finish scaling down nodes for node group %s", nodeGroupID)
-		deletionStarted = true
-	}
-	if !deletionStarted {
-		return status.ScaleDownNoNodeDeleted, nil, nil
 	}
 	klog.V(4).Infof("Finish scaling down nodes")
 	return status.ScaleDownNodeDeleteStarted, scaledDownNodes, nil
