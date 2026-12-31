@@ -33,6 +33,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	cbv1beta1 "k8s.io/autoscaler/cluster-autoscaler/apis/capacitybuffer/autoscaling.x-k8s.io/v1beta1"
 	"k8s.io/autoscaler/cluster-autoscaler/capacitybuffer/fakepods"
+	"k8s.io/autoscaler/cluster-autoscaler/gs"
 	"k8s.io/autoscaler/cluster-autoscaler/resourcequotas"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -1193,7 +1194,7 @@ func TestStaticAutoscalerRunOncePodsWithPriorities(t *testing.T) {
 	mock.AssertExpectationsForObjects(t, allPodListerMock,
 		podDisruptionBudgetListerMock, daemonSetListerMock, onScaleUpMock, onScaleDownMock)
 
-	// Mark unneeded nodes.
+	// Mark unneeded nodes. Use a short time advance (< ScaleDownUnneededTime) so that n1 is not yet eligible for deletion.
 	readyNodeLister.SetNodes([]*apiv1.Node{n1, n2, n3})
 	allNodeLister.SetNodes([]*apiv1.Node{n1, n2, n3})
 	allPodListerMock.On("List").Return([]*apiv1.Pod{p1, p2, p3, p4, p5}, nil).Once()
@@ -1202,7 +1203,7 @@ func TestStaticAutoscalerRunOncePodsWithPriorities(t *testing.T) {
 
 	ng2.SetTargetSize(2)
 
-	err = autoscaler.RunOnce(time.Now().Add(2 * time.Hour))
+	err = autoscaler.RunOnce(time.Now().Add(30 * time.Second))
 	assert.NoError(t, err)
 	mock.AssertExpectationsForObjects(t, allPodListerMock,
 		podDisruptionBudgetListerMock, daemonSetListerMock, onScaleUpMock, onScaleDownMock)
@@ -1646,9 +1647,10 @@ func TestStaticAutoscalerRunOnceWithExistingDeletionCandidateNodes(t *testing.T)
 		deletionCandidateStalenessTTL  time.Duration
 	}{
 		{
-			name:                           "All deletion candidate nodes with standard TTL",
-			allNodes:                       []*apiv1.Node{n1, n2, n3},
-			expectedDeletionCandidateNodes: []*apiv1.Node{n1},
+			name:     "All deletion candidate nodes with standard TTL",
+			allNodes: []*apiv1.Node{n1, n2, n3},
+			// gridscale: n1 is the node to be removed, but the provider always removes the last node of the pool.
+			expectedDeletionCandidateNodes: []*apiv1.Node{n3},
 			deletionCandidateStalenessTTL:  time.Minute * 5,
 		},
 		{
@@ -2527,7 +2529,7 @@ func TestStaticAutoscalerUpcomingScaleDownCandidates(t *testing.T) {
 	// but they should be inserted into the snapshot.
 	err = autoscaler.RunOnce(startTime)
 	assert.NoError(t, err)
-	assert.Equal(t, readyNodeNames, planner.lastCandidateNodes)
+	assert.Equal(t, gs.MapWithoutZeroNode(readyNodeNames), planner.lastCandidateNodes)
 	assertNodesInSnapshot(t, autoscaler.ClusterSnapshot, readyNodeNames)
 	assertNodesNotInSnapshot(t, autoscaler.ClusterSnapshot, notReadyNodeNames)
 	assertSnapshotNodeCount(t, autoscaler.ClusterSnapshot, len(allNodeNames)) // Ready nodes + fake upcoming copies for unready nodes.
@@ -2535,7 +2537,7 @@ func TestStaticAutoscalerUpcomingScaleDownCandidates(t *testing.T) {
 	// RunOnce run in the last moment when unready nodes are still classified as NotStarted - assertions the same as above.
 	err = autoscaler.RunOnce(startTime.Add(clusterstate.MaxNodeStartupTime).Add(-time.Second))
 	assert.NoError(t, err)
-	assert.Equal(t, readyNodeNames, planner.lastCandidateNodes)
+	assert.Equal(t, gs.MapWithoutZeroNode(readyNodeNames), planner.lastCandidateNodes)
 	assertNodesInSnapshot(t, autoscaler.ClusterSnapshot, readyNodeNames)
 	assertNodesNotInSnapshot(t, autoscaler.ClusterSnapshot, notReadyNodeNames)
 	assertSnapshotNodeCount(t, autoscaler.ClusterSnapshot, len(allNodeNames)) // Ready nodes + fake upcoming copies for unready nodes.
@@ -2544,7 +2546,7 @@ func TestStaticAutoscalerUpcomingScaleDownCandidates(t *testing.T) {
 	// Unready instead. The unready nodes should be passed as scale-down candidates at this point, and inserted into the snapshot. Fake upcoming
 	// nodes should no longer be inserted.
 	err = autoscaler.RunOnce(startTime.Add(clusterstate.MaxNodeStartupTime).Add(time.Second))
-	assert.Equal(t, allNodeNames, planner.lastCandidateNodes)
+	assert.Equal(t, gs.MapWithoutZeroNode(allNodeNames), planner.lastCandidateNodes)
 	assertNodesInSnapshot(t, autoscaler.ClusterSnapshot, allNodeNames)
 	assertSnapshotNodeCount(t, autoscaler.ClusterSnapshot, len(allNodeNames)) // Ready nodes + actual unready nodes.
 }
@@ -2995,8 +2997,11 @@ func TestStaticAutoscalerRunOnceInvokesScaleDownStatusProcessor(t *testing.T) {
 						},
 					},
 				},
-				RemovedNodeGroups:     []cloudprovider.NodeGroup{},
-				NodeDeleteResults:     map[string]status.NodeDeleteResult{},
+				RemovedNodeGroups: []cloudprovider.NodeGroup{},
+				NodeDeleteResults: map[string]status.NodeDeleteResult{"n2": {
+					Err:        nil,
+					ResultType: status.NodeDeleteOk,
+				}},
 				NodeDeleteResultsAsOf: time.Time{},
 			},
 		},
@@ -3057,6 +3062,7 @@ func TestStaticAutoscalerRunOnceInvokesScaleDownStatusProcessor(t *testing.T) {
 				clusterStateConfig: clusterstate.ClusterStateRegistryConfig{
 					OkTotalUnreadyCount: 1,
 				},
+				nodesDeleted: make(chan bool, len(test.expectedStatus.ScaledDownNodes)), // gridscale: It seems like this should always be set, maybe this is a bug upstream. if not set, tests are deadlocked in: `config.nodesDeleted <- true`
 			}
 			autoscaler, err := setupAutoscaler(setupConfig)
 			assert.NoError(t, err)
@@ -3244,14 +3250,14 @@ func TestCleaningSoftTaintsInScaleDown(t *testing.T) {
 			name:                          "Soft tainted nodes are not cleaned when scale down requested",
 			testNodes:                     nodesToHaveTaints,
 			scaleDownInCoolDown:           false,
-			expectedNodesWithSoftTaints:   nodesToHaveTaints,
+			expectedNodesWithSoftTaints:   gs.SliceWithoutZeroNode(nodesToHaveTaints),
 			expectedNodesWithNoSoftTaints: []*apiv1.Node{},
 		},
 		{
 			name:                          "Soft tainted nodes are cleaned only from min sized node group when scale down requested",
 			testNodes:                     append(nodesToHaveNoTaints, nodesToHaveTaints...),
 			scaleDownInCoolDown:           false,
-			expectedNodesWithSoftTaints:   nodesToHaveTaints,
+			expectedNodesWithSoftTaints:   gs.SliceWithoutZeroNode(nodesToHaveTaints),
 			expectedNodesWithNoSoftTaints: nodesToHaveNoTaints,
 		},
 	}

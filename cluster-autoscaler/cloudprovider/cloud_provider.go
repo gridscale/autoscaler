@@ -94,6 +94,8 @@ const (
 	RancherProviderName = "rancher"
 	// UthoProviderName gets the provider name of utho
 	UthoProviderName = "utho"
+	// GridscaleProviderName gets the provider name of gridscale
+	GridscaleProviderName = "gridscale"
 )
 
 // GpuConfig contains the label, type and the resource name for a GPU.
