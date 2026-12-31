@@ -2,14 +2,13 @@ package actuation
 
 import (
 	"fmt"
-	"sort"
-	"strings"
 	"time"
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/autoscaler/cluster-autoscaler/cloudprovider"
 	"k8s.io/autoscaler/cluster-autoscaler/core/scaledown/budgets"
 	"k8s.io/autoscaler/cluster-autoscaler/core/scaledown/status"
+	"k8s.io/autoscaler/cluster-autoscaler/gs"
 	"k8s.io/autoscaler/cluster-autoscaler/metrics"
 	"k8s.io/autoscaler/cluster-autoscaler/utils/errors"
 	"k8s.io/autoscaler/cluster-autoscaler/utils/taints"
@@ -26,7 +25,7 @@ type NodeGroupWithNodes struct {
 }
 
 // groupNodesByNodeGroup groups empty and drain nodes by their node group.
-// If sortByNodeName is true, the nodes in each group will be sorted alphabetically by node name.
+// The nodes in each group are sorted by their index in the node pool.
 func (a *Actuator) groupNodesByNodeGroup(empty, drain, all []*apiv1.Node) (map[string]NodeGroupWithNodes, errors.AutoscalerError) {
 	grouped := map[string]NodeGroupWithNodes{}
 	for _, node := range empty {
@@ -86,23 +85,11 @@ func (a *Actuator) groupNodesByNodeGroup(empty, drain, all []*apiv1.Node) (map[s
 		grouped[nodeGroup.Id()] = currentNodeGroupWithNodes
 	}
 
-	// sort the nodes alphabetically by node name in each group
+	// Sort the nodes by their index in the pool, so that the last n nodes are the ones the provider removes.
 	for _, nodeGroupWithNodes := range grouped {
-		sort.Slice(nodeGroupWithNodes.Empty, func(i, j int) bool {
-			iNameLower := strings.ToLower(nodeGroupWithNodes.Empty[i].Name)
-			jNameLower := strings.ToLower(nodeGroupWithNodes.Empty[j].Name)
-			return iNameLower < jNameLower
-		})
-		sort.Slice(nodeGroupWithNodes.Drain, func(i, j int) bool {
-			iNameLower := strings.ToLower(nodeGroupWithNodes.Drain[i].Name)
-			jNameLower := strings.ToLower(nodeGroupWithNodes.Drain[j].Name)
-			return iNameLower < jNameLower
-		})
-		sort.Slice(nodeGroupWithNodes.All, func(i, j int) bool {
-			iNameLower := strings.ToLower(nodeGroupWithNodes.All[i].Name)
-			jNameLower := strings.ToLower(nodeGroupWithNodes.All[j].Name)
-			return iNameLower < jNameLower
-		})
+		gs.SortNodesByIndex(nodeGroupWithNodes.Empty)
+		gs.SortNodesByIndex(nodeGroupWithNodes.Drain)
+		gs.SortNodesByIndex(nodeGroupWithNodes.All)
 	}
 	return grouped, nil
 }
