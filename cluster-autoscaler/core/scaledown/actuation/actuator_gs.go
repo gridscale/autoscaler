@@ -271,7 +271,7 @@ func (a *Actuator) drainNodesSyncForGridscaleProvider(nodeGroupID string, nodes 
 		klog.Errorf("Scale-down: couldn't create delete snapshot, err: %v", err)
 		nodeDeleteResult := status.NodeDeleteResult{ResultType: status.NodeDeleteErrorInternal, Err: errors.NewAutoscalerErrorf(errors.InternalError, "createSnapshot returned error %v", err)}
 		for _, node := range nodes {
-			a.nodeDeletionScheduler.AbortNodeDeletion(node, nodeGroupID, true, "failed to create delete snapshot", nodeDeleteResult)
+			a.nodeDeletionScheduler.AbortNodeDeletionDueToError(node, nodeGroupID, true, "failed to create delete snapshot", nodeDeleteResult)
 		}
 		return nil, errors.NewAutoscalerErrorf(errors.InternalError, "couldn't create delete snapshot, err: %v", err)
 	}
@@ -280,7 +280,7 @@ func (a *Actuator) drainNodesSyncForGridscaleProvider(nodeGroupID string, nodes 
 		if err != nil {
 			klog.Errorf("Scale-down: can't retrieve node %q from snapshot, err: %v", node.Name, err)
 			nodeDeleteResult := status.NodeDeleteResult{ResultType: status.NodeDeleteErrorInternal, Err: errors.NewAutoscalerErrorf(errors.InternalError, "nodeInfos.Get for %q returned error: %v", node.Name, err)}
-			a.nodeDeletionScheduler.AbortNodeDeletion(node, nodeGroupID, true, "failed to get node info", nodeDeleteResult)
+			a.nodeDeletionScheduler.AbortNodeDeletionDueToError(node, nodeGroupID, true, "failed to get node info", nodeDeleteResult)
 			continue
 		}
 		a.nodeDeletionTracker.StartDeletionWithDrain(nodeGroupID, node.Name)
